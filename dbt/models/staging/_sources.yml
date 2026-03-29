@@ -1,0 +1,83 @@
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  FILE: models/staging/_sources.yml                              ║
+# ║  LÀM GÌ: Khai báo bảng raw trong BigQuery cho dbt biết         ║
+# ╚══════════════════════════════════════════════════════════════════╝
+#
+# _sources.yml là gì?
+# ───────────────────
+# Bảng `rawdata_1.rideshare_data` do Ngày 1 tạo ra,
+# dbt không tự biết bảng đó tồn tại.
+# File này "giới thiệu" bảng đó với dbt.
+#
+# Sau khi khai báo xong → trong file SQL có thể dùng:
+#   {{ source('rawdata_1', 'rideshare_data') }}
+# thay vì viết thẳng tên bảng `warehouse-490402.rawdata_1.rideshare_data`
+#
+# Tại sao dùng source() thay vì viết thẳng tên bảng?
+# ────────────────────────────────────────────────────
+# Nếu sau này đổi tên dataset → chỉ sửa 1 chỗ ở đây,
+# không phải sửa tất cả file SQL.
+
+version: 2
+
+sources:
+  - name: rawdata_1              # Tên để dùng trong source(), đặt theo tên dataset
+    database: warehouse-490402   # Google Cloud Project ID
+    schema: rawdata_1            # Tên dataset trong BigQuery
+
+    # Freshness check: cảnh báo nếu data quá cũ
+    # dbt sẽ kiểm tra cột _extracted_at xem lần load gần nhất là khi nào
+    config:
+      freshness:
+        warn_after:  {count: 24, period: day}   # cảnh báo nếu > 24 ngày chưa có data mới
+        error_after: {count: 48, period: day}   # báo lỗi nếu > 48 ngày chưa có data mới
+      loaded_at_field: _extracted_at             # cột timestamp để kiểm tra
+
+    tables:
+      - name: rideshare_data     # Tên bảng thật trong BigQuery
+        description: >
+          Bảng raw chứa dữ liệu chuyến xe từ file CSV Kaggle.
+          Được load bởi csv_extractor.py ở Ngày 1.
+          Chưa được clean, chưa được transform.
+
+        columns:
+          - name: id
+            description: "Mã chuyến đi UUID từ Kaggle"
+          - name: timestamp
+            description: "Unix timestamp — số giây từ 1970"
+          - name: datetime
+            description: "Chuỗi ngày giờ dạng DD/MM/YYYY HH:MM"
+          - name: hour
+            description: "Giờ trong ngày (0-23)"
+          - name: day
+            description: "Ngày trong tháng (1-31)"
+          - name: month
+            description: "Tháng trong năm (1-12)"
+          - name: source
+            description: "Điểm đón — tên khu vực Boston"
+          - name: destination
+            description: "Điểm đến — tên khu vực Boston"
+          - name: cab_type
+            description: "Hãng xe: Lyft hoặc Uber"
+          - name: name
+            description: "Loại dịch vụ: Shared, Lux, UberX..."
+          - name: product_id
+            description: "Mã sản phẩm nội bộ: lyft_line, lyft_premier..."
+          - name: temperature
+            description: "Nhiệt độ Fahrenheit"
+          - name: short_summary
+            description: "Tóm tắt thời tiết — có khoảng trắng thừa cần TRIM"
+          - name: precipIntensity
+            description: "Cường độ mưa/tuyết (0.0 = không mưa)"
+          - name: precipProbability
+            description: "Xác suất mưa (0.0 đến 1.0)"
+          - name: price
+            description: "Giá chuyến đi USD"
+          - name: distance
+            description: "Quãng đường miles"
+          - name: surge_multiplier
+            description: "Hệ số tăng giá 1.0-3.0"
+          - name: is_weekend
+            description: "Cuối tuần không? 1 = có, 0 = không"
+          - name: _extracted_at
+            description: "Thời điểm load vào BQ từ csv_extractor.py"

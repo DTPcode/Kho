@@ -1,0 +1,112 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: "Dimension ngày tháng. 1 row = 1 ngày."
+    columns:
+      - name: date_id
+        description: "Surrogate key định dạng YYYYMMDD"
+        tests: [unique, not_null]
+      - name: fulldate
+        tests: [unique, not_null]
+      - name: quarter
+        tests:
+          - accepted_values:
+              values: [1, 2, 3, 4]
+
+  - name: dim_time
+    description: "Dimension giờ phút. 1 row = 1 khung giờ."
+    columns:
+      - name: time_id
+        description: "Surrogate key định dạng HHMM"
+        tests: [unique, not_null]
+      - name: am_pm
+        tests:
+          - accepted_values:
+              values: ["AM", "PM"]
+      - name: time_of_day_period
+        tests:
+          - accepted_values:
+              values: ["Morning", "Afternoon", "Evening", "Night"]
+      - name: time_block_15
+        description: "Khung thời gian 15 phút. Ví dụ: 08:00 - 08:15"
+      - name: time_block_60
+        description: "Khung thời gian 60 phút. Ví dụ: 08:00 - 09:00"
+
+  - name: dim_location
+    description: "Dimension vị trí. 12 khu vực Boston."
+    columns:
+      - name: location_id
+        tests: [unique, not_null]
+      - name: location_name
+        tests: [unique, not_null]
+
+  - name: dim_service
+    description: "Dimension dịch vụ xe. 12 loại dịch vụ."
+    columns:
+      - name: service_id
+        tests: [unique, not_null]
+      - name: service_name
+        tests: [unique, not_null]
+      - name: segment
+        tests:
+          - accepted_values:
+              values: ["Standard", "Shared", "Premium", "Accessible"]
+
+  - name: dim_weather
+    description: "Dimension thời tiết đã phân loại."
+    columns:
+      - name: weather_id
+        tests: [unique, not_null]
+      - name: temperature_band
+        tests:
+          - accepted_values:
+              values: ["Freezing", "Cold", "Mild"]
+      - name: precipitation_band
+        tests:
+          - accepted_values:
+              values: ["None", "Light", "Heavy"]
+      - name: weather_severity
+        tests:
+          - accepted_values:
+              values: ["Normal", "Harsh", "Extreme"]
+
+  - name: fct_trip
+    description: >
+      Fact giao dịch chuyến đi. 1 row = 1 chuyến xe.
+      Chứa FK đến tất cả dimension tables và 3 measures: price, distance, surge_multiplier.
+    columns:
+      - name: trip_id
+        tests: [unique, not_null]
+      - name: date_id
+        tests: [not_null]
+      - name: time_id
+        tests: [not_null]
+      - name: source_location_id
+        tests: [not_null]
+      - name: dest_location_id
+        tests: [not_null]
+      - name: service_id
+        tests: [not_null]
+      - name: price
+        tests: [not_null]
+      - name: original_price
+        description: "Giá gốc chưa áp surge"
+        tests: [not_null]
+      - name: surge_uplift_amount
+        description: "Phần tăng thêm do surge"
+        tests: [not_null]
+      - name: distance
+        tests: [not_null]
+
+  - name: fct_performance
+    description: >
+      Fact hiệu suất hoạt động đã aggregate.
+      1 row = 1 tổ hợp (ngày + giờ + khu vực + thời tiết).
+    columns:
+      - name: perf_id
+        tests: [unique, not_null]
+      - name: trip_count
+        tests: [not_null]
+      - name: total_revenue
+        tests: [not_null]

@@ -1,0 +1,97 @@
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║  FILE: models/staging/_schema.yml                               ║
+# ║  LÀM GÌ: Khai báo tests và mô tả cho staging models            ║
+# ╚══════════════════════════════════════════════════════════════════╝
+#
+# Tests là gì?
+# ────────────
+# Sau khi dbt tạo bảng, bạn muốn đảm bảo data đúng không?
+# Thay vì tự viết SQL kiểm tra, dbt có sẵn 4 loại test:
+#
+#   unique    → không có 2 dòng cùng giá trị
+#   not_null  → không được rỗng
+#   accepted_values → chỉ chấp nhận các giá trị trong danh sách
+#   relationships   → giá trị phải tồn tại ở bảng khác (foreign key)
+#
+# Chạy test:
+#   dbt test                       → chạy tất cả tests
+#   dbt test --select stg_rideshare → chạy test của 1 model
+
+version: 2
+
+models:
+  - name: stg_rideshare
+    description: >
+      Bảng staging đã clean từ raw rideshare data.
+      1 row = 1 chuyến xe.
+      Đã TRIM khoảng trắng, đã convert timestamp, đã đổi tên cột.
+
+    columns:
+      - name: trip_id
+        description: "Mã chuyến đi UUID — primary key"
+        tests:
+          - unique # mỗi chuyến đi chỉ được xuất hiện 1 lần
+          - not_null # không được rỗng
+
+      - name: trip_date
+        description: "Ngày xảy ra chuyến đi"
+        tests:
+          - not_null
+
+      - name: source_location
+        description: "Điểm đón — đã lowercase và trim"
+        tests:
+          - not_null
+          - accepted_values: # chỉ có 12 khu vực ở Boston
+              arguments:
+                values:
+                  - "back bay"
+                  - "beacon hill"
+                  - "boston university"
+                  - "fenway"
+                  - "financial district"
+                  - "haymarket square"
+                  - "north end"
+                  - "north station"
+                  - "northeastern university"
+                  - "south station"
+                  - "theatre district"
+                  - "west end"
+
+      - name: dest_location
+        description: "Điểm đến — đã lowercase và trim"
+        tests:
+          - not_null
+
+      - name: cab_type
+        description: "Hãng xe"
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["Lyft", "Uber"]
+
+      - name: price
+        description: "Giá chuyến đi USD"
+        tests:
+          - not_null
+
+      - name: original_price
+        description: "Giá gốc (chưa áp surge_multiplier)"
+        tests:
+          - not_null
+
+      - name: surge_uplift_amount
+        description: "Số tiền tăng thêm do surge"
+        tests:
+          - not_null
+
+      - name: distance
+        description: "Quãng đường miles"
+        tests:
+          - not_null
+
+      - name: surge_multiplier
+        description: "Hệ số tăng giá"
+        tests:
+          - not_null

@@ -1,0 +1,11 @@
+rideshare:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: warehouse-490402
+      dataset: dbt_dev
+      threads: 4
+      timeout_seconds: 300
+      location: US

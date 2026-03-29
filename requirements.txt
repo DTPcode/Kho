@@ -1,0 +1,14 @@
+# Oracle connection
+oracledb==2.1.2
+
+# Google BigQuery
+google-cloud-bigquery==3.11.4
+google-cloud-bigquery-storage==2.22.0
+
+# Data processing
+pandas==2.1.0
+pyarrow==13.0.0          # BQ cần pyarrow để load data
+
+# Utilities
+python-dotenv==1.0.0     # đọc .env file (credentials)
+tenacity==8.2.3          # retry logic cho extractor

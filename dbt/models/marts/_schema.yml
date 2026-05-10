@@ -15,11 +15,16 @@ models:
               values: [1, 2, 3, 4]
 
   - name: dim_time
-    description: "Dimension giờ phút. 1 row = 1 khung giờ."
+    description: >
+      Dimension giờ phút. 96 block cố định (24h × 4 block/h).
+      Không phụ thuộc data — luôn đúng 96 dòng.
     columns:
       - name: time_id
-        description: "Surrogate key định dạng HHMM"
+        description: "Surrogate key định dạng HHMM, bước nhảy 15 phút: 0000, 0015, 0030, ..., 2345"
         tests: [unique, not_null]
+      - name: hour
+        description: "Giờ trong ngày (0-23)"
+        tests: [not_null]
       - name: am_pm
         tests:
           - accepted_values:
@@ -29,9 +34,14 @@ models:
           - accepted_values:
               values: ["Morning", "Afternoon", "Evening", "Night"]
       - name: time_block_15
-        description: "Khung thời gian 15 phút. Ví dụ: 08:00 - 08:15"
+        description: "Khung thời gian 15 phút. Ví dụ: 09:30 - 09:44"
+        tests: [not_null]
       - name: time_block_60
-        description: "Khung thời gian 60 phút. Ví dụ: 08:00 - 09:00"
+        description: "Khung thời gian 60 phút. Ví dụ: 09:00 - 09:59"
+        tests: [not_null]
+      - name: is_rush_hour
+        description: "1 = giờ cao điểm (7-9h, 17-19h), 0 = bình thường"
+        tests: [not_null]
 
   - name: dim_location
     description: "Dimension vị trí. 12 khu vực Boston."
@@ -56,16 +66,16 @@ models:
   - name: dim_weather
     description: "Dimension thời tiết đã phân loại."
     columns:
-      - name: weather_id
+      - name: weather_key
         tests: [unique, not_null]
       - name: temperature_band
         tests:
           - accepted_values:
-              values: ["Freezing", "Cold", "Mild"]
-      - name: precipitation_band
+              values: ["Freezing", "Cold", "Mild", "Hot"]
+      - name: rain_intensity_level
         tests:
           - accepted_values:
-              values: ["None", "Light", "Heavy"]
+              values: ["None", "Light", "Moderate", "Heavy"]
       - name: weather_severity
         tests:
           - accepted_values:
@@ -104,8 +114,6 @@ models:
       Fact hiệu suất hoạt động đã aggregate.
       1 row = 1 tổ hợp (ngày + giờ + khu vực + thời tiết).
     columns:
-      - name: perf_id
-        tests: [unique, not_null]
       - name: trip_count
         tests: [not_null]
       - name: total_revenue

@@ -8,7 +8,7 @@
 -- Khác fct_trip như thế nào?
 -- ───────────────────────────
 -- fct_trip       = 1 row / 1 chuyến xe (chi tiết nhất)
--- fct_performance = 1 row / 1 ngày + 1 giờ + 1 khu vực + 1 thời tiết
+-- fct_performance = 1 row / 1 ngày + 1 giờ + 1 khu vực + 1 dịch vụ + 1 thời tiết
 --                  (đã gộp lại, dùng cho báo cáo tổng hợp)
 --
 -- Ví dụ:
@@ -16,17 +16,11 @@
 --   fct_performance có 1 dòng: north station, 16/12, trip_count=50, total_revenue=...
 
 SELECT
-    -- ── Primary Key: tổ hợp 4 FK ─────────────────────────────────
-    -- Mỗi tổ hợp ngày+giờ+khu vực+thời tiết là 1 dòng duy nhất
-    TO_HEX(MD5(CONCAT(
-        date_id, '|', time_id, '|',
-        source_location_id, '|', weather_id
-    )))                                         AS perf_id,
-
     -- ── Foreign Keys ──────────────────────────────────────────────
     date_id,
     time_id,
     source_location_id                          AS location_id,
+    service_id,
     weather_id,
 
     -- ── Measures (đã aggregate) ───────────────────────────────────
@@ -50,4 +44,5 @@ GROUP BY
     date_id,
     time_id,
     source_location_id,
+    service_id,
     weather_id

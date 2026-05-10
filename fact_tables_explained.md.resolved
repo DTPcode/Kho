@@ -1,0 +1,312 @@
+# Giải thích chi tiết cách lấy từng thuộc tính của 2 bảng Fact
+
+## Tổng quan Data Flow
+
+```mermaid
+graph LR
+    A["Raw Data<br/>(rideshare_data)"] -->|"clean & rename"| B["stg_rideshare"]
+    B -->|"JOIN dims"| C["fct_trip"]
+    C -->|"GROUP BY"| D["fct_performance"]
+```
+
+> Mọi thuộc tính đều bắt nguồn từ **raw data** → qua **staging** (clean) → rồi mới vào **fact tables**.
+
+---
+
+## 1. fct_trip — Bảng chi tiết chuyến xe
+
+> 1 dòng = 1 chuyến xe. Chứa FK (khóa ngoại) trỏ đến các dimension và measures (số đo).
+
+---
+
+### 1.1 `trip_id` — Primary Key
+
+```mermaid
+graph LR
+    A["Raw: id<br/>Ví dụ: 'abc123'"] -->|"Bước 1: Đổi tên"| B["stg: trip_id<br/>'abc123'"]
+    B -->|"Bước 2: Giữ nguyên"| C["fct_trip: trip_id<br/>'abc123'"]
+```
+
+| Bước | Xử lý | SQL |
+|------|--------|-----|
+| Raw → Staging | Đổi tên `id` → `trip_id` | `id AS trip_id` |
+| Staging → Fact | Giữ nguyên | `stg.trip_id` |
+
+---
+
+### 1.2 `date_id` — FK → dim_date
+
+```mermaid
+graph LR
+    A["Raw: timestamp<br/>1544952608"] -->|"Bước 1: Convert"| B["stg: trip_date<br/>2018-12-16"]
+    B -->|"Bước 2: JOIN dim_date"| C["fct_trip: date_id<br/>'20181216'"]
+```
+
+| Bước | Xử lý | SQL |
+|------|--------|-----|
+| 1. Raw → Staging | Unix timestamp → DATE | `DATE(TIMESTAMP_SECONDS(timestamp)) AS trip_date` |
+| 2. Staging → Fact | JOIN với dim_date, match ngày | `LEFT JOIN dim_date d ON d.fulldate = stg.trip_date` |
+| 3. Lấy FK | Lấy date_id từ dim_date | `d.date_id` → format `YYYYMMDD` = `"20181216"` |
+
+**Ví dụ cụ thể:**
+```
+timestamp = 1544952608
+  → TIMESTAMP_SECONDS(1544952608) = 2018-12-16 09:30:08
+  → DATE(...) = 2018-12-16
+  → JOIN dim_date WHERE fulldate = '2018-12-16'
+  → date_id = "20181216"
+```
+
+---
+
+### 1.3 `time_id` — FK → dim_time
+
+```mermaid
+graph LR
+    A["Raw: timestamp<br/>1544952608"] -->|"Bước 1: Lấy TIME"| B["stg: trip_time<br/>09:30:08"]
+    B -->|"Bước 2: Tính block 15'"| C["Computed<br/>'0930'"]
+    C -->|"Bước 3: JOIN dim_time"| D["fct_trip: time_id<br/>'0930'"]
+```
+
+| Bước | Xử lý | SQL |
+|------|--------|-----|
+| 1. Raw → Staging | Unix timestamp → TIME | `TIME(TIMESTAMP_SECONDS(timestamp)) AS trip_time` |
+| 2. Tính block 15 phút | Lấy hour + làm tròn minute xuống bội 15 | `EXTRACT(HOUR)` + `FLOOR(EXTRACT(MINUTE)/15)*15` |
+| 3. JOIN dim_time | Match time_id format HHMM | `ON t.time_id = CONCAT(LPAD(hour,2,'0'), LPAD(minute_block,2,'0'))` |
+
+**Ví dụ cụ thể:**
+```
+timestamp = 1544952608
+  → TIME(...) = 09:30:08
+  → EXTRACT(HOUR) = 9, EXTRACT(MINUTE) = 30
+  → FLOOR(30/15) * 15 = 30
+  → CONCAT('09', '30') = "0930"
+  → JOIN dim_time WHERE time_id = "0930"
+  → Kết quả: Block "09:30 - 09:44", Morning, AM, rush_hour=1
+```
+
+---
+
+### 1.4 `source_location_id` — FK → dim_location (điểm ĐÓN)
+
+```mermaid
+graph LR
+    A["Raw: source<br/>'  Haymarket Square  '"] -->|"Bước 1: Clean"| B["stg: source_location<br/>'haymarket square'"]
+    B -->|"Bước 2: JOIN dim_location"| C["fct_trip: source_location_id<br/>5"]
+```
+
+| Bước | Xử lý | SQL |
+|------|--------|-----|
+| 1. Raw → Staging | Xóa khoảng trắng + viết thường | `LOWER(TRIM(source)) AS source_location` |
+| 2. JOIN dim_location | Match tên khu vực | `LEFT JOIN dim_location src ON src.location_name = stg.source_location` |
+| 3. Lấy FK | Lấy location_id | `src.location_id AS source_location_id` |
+
+**Ví dụ cụ thể:**
+```
+raw.source = "  Haymarket Square  "
+  → TRIM(...) = "Haymarket Square"
+  → LOWER(...) = "haymarket square"
+  → JOIN dim_location WHERE location_name = "haymarket square"
+  → source_location_id = 5
+```
+
+---
+
+### 1.5 `dest_location_id` — FK → dim_location (điểm ĐẾN)
+
+```mermaid
+graph LR
+    A["Raw: destination<br/>'  North Station  '"] -->|"Bước 1: Clean"| B["stg: dest_location<br/>'north station'"]
+    B -->|"Bước 2: JOIN dim_location"| C["fct_trip: dest_location_id<br/>8"]
+```
+
+| Bước | Xử lý | SQL |
+|------|--------|-----|
+| 1. Raw → Staging | Xóa khoảng trắng + viết thường | `LOWER(TRIM(destination)) AS dest_location` |
+| 2. JOIN dim_location | Match tên khu vực — **cùng bảng dim_location** nhưng **alias khác** | `LEFT JOIN dim_location dst ON dst.location_name = stg.dest_location` |
+| 3. Lấy FK | Lấy location_id | `dst.location_id AS dest_location_id` |
+
+> [!IMPORTANT]
+> **Role-Playing Dimension**: `dim_location` được JOIN **2 lần** trong cùng 1 query — alias `src` cho điểm đón, alias `dst` cho điểm đến. Cùng 1 bảng dimension nhưng đóng 2 vai trò khác nhau.
+
+---
+
+### 1.6 `service_id` — FK → dim_service
+
+```mermaid
+graph LR
+    A["Raw: name<br/>'UberX'"] -->|"Bước 1: Clean"| B["stg: service_name<br/>'UberX'"]
+    B -->|"Bước 2: JOIN dim_service"| C["fct_trip: service_id<br/>3"]
+```
+
+| Bước | Xử lý | SQL |
+|------|--------|-----|
+| 1. Raw → Staging | Xóa khoảng trắng | `TRIM(name) AS service_name` |
+| 2. JOIN dim_service | Match tên dịch vụ | `LEFT JOIN dim_service svc ON svc.service_name = stg.service_name` |
+| 3. Lấy FK | Lấy service_id | `svc.service_id` |
+
+---
+
+### 1.7 `weather_id` — FK → dim_weather
+
+```mermaid
+graph LR
+    A["Raw:<br/>short_summary, temperature, precipIntensity"] -->|"Bước 1: Clean + Convert"| B["stg:<br/>short_summary, temperature_c, precip_intensity"]
+    B -->|"Bước 2: Phân loại on-the-fly"| C["Computed:<br/>'Mostly Cloudy' + 'Cold' + 'None'"]
+    C -->|"Bước 3: JOIN dim_weather"| D["fct_trip: weather_id<br/>'Mostly Cloudy_Cold_None'"]
+```
+
+| Bước | Xử lý | SQL |
+|------|--------|-----|
+| 1a. Clean summary | Xóa khoảng trắng | `TRIM(short_summary) AS short_summary` |
+| 1b. Convert nhiệt độ | F → C | `ROUND((temperature - 32) * 5/9, 1) AS temperature_c` |
+| 1c. Clean mưa | Cast sang FLOAT | `CAST(precipIntensity AS FLOAT64) AS precip_intensity` |
+| 2. Phân loại khi JOIN | Tính temperature_band + rain_level | CASE statements (xem bên dưới) |
+| 3. JOIN 3 điều kiện | Match đủ 3 thành phần | `ON w.short_summary = ... AND w.temperature_band = ... AND w.rain_intensity_level = ...` |
+
+**Chi tiết phân loại:**
+
+```sql
+-- Temperature band (tính từ °C)
+CASE
+    WHEN temperature_c < 0  → 'Freezing'
+    WHEN temperature_c < 15 → 'Cold'
+    WHEN temperature_c < 30 → 'Mild'
+    ELSE                    → 'Hot'
+END
+
+-- Rain intensity level
+CASE
+    WHEN precip_intensity = 0    → 'None'
+    WHEN precip_intensity <= 2.5 → 'Light'
+    WHEN precip_intensity <= 7.6 → 'Moderate'
+    ELSE                         → 'Heavy'
+END
+```
+
+**Ví dụ cụ thể:**
+```
+raw: short_summary = " Mostly Cloudy ", temperature = 41°F, precipIntensity = 0
+  → stg: "Mostly Cloudy", temperature_c = 5.0°C, precip_intensity = 0
+  → Phân loại: temperature_band = "Cold" (5 < 15), rain = "None" (= 0)
+  → JOIN dim_weather WHERE:
+      short_summary = "Mostly Cloudy"
+      AND temperature_band = "Cold"
+      AND rain_intensity_level = "None"
+  → weather_id = "Mostly Cloudy_Cold_None"
+```
+
+---
+
+### 1.8 Measures (Số đo) — Lấy trực tiếp từ staging
+
+| Measure | Raw → Staging | Staging → Fact |
+|---------|---------------|----------------|
+| `price` | `CAST(price AS FLOAT64)` | `stg.price` — giữ nguyên |
+| `original_price` | `price / COALESCE(NULLIF(surge_multiplier, 0), 1)` | `stg.original_price` — giữ nguyên |
+| `surge_uplift_amount` | `price - original_price` | `stg.surge_uplift_amount` — giữ nguyên |
+| `distance` | `CAST(distance AS FLOAT64)` | `stg.distance` — giữ nguyên |
+| `surge_multiplier` | `CAST(surge_multiplier AS FLOAT64)` | `stg.surge_multiplier` — giữ nguyên |
+
+> [!NOTE]
+> `original_price` và `surge_uplift_amount` là **business logic đã tính sẵn** ở staging:
+> - `original_price` = giá gốc chưa áp surge = `price / surge_multiplier`
+> - `surge_uplift_amount` = phần tăng thêm do surge = `price - original_price`
+
+---
+
+## 2. fct_performance — Bảng tổng hợp hiệu suất
+
+> 1 dòng = 1 tổ hợp (ngày + giờ + khu vực + dịch vụ + thời tiết)
+
+```mermaid
+graph LR
+    A["fct_trip<br/>732,387 dòng"] -->|"GROUP BY 5 FK"| B["fct_performance<br/>177,730 dòng"]
+```
+
+### Nguồn: Lấy **100% từ fct_trip**, không cần quay lại staging
+
+---
+
+### 2.1 Foreign Keys — GROUP BY từ fct_trip
+
+| FK | Lấy từ fct_trip | Ghi chú |
+|----|-----------------|---------|
+| `date_id` | `fct_trip.date_id` | Giữ nguyên |
+| `time_id` | `fct_trip.time_id` | Giữ nguyên |
+| `location_id` | `fct_trip.source_location_id` | ⚠️ Chỉ lấy **điểm đón** (source), bỏ dest |
+| `service_id` | `fct_trip.service_id` | Giữ nguyên |
+| `weather_id` | `fct_trip.weather_id` | Giữ nguyên |
+
+> [!WARNING]
+> `fct_performance` chỉ GROUP BY theo `source_location_id` (đổi tên thành `location_id`). Điểm đến (`dest_location_id`) bị bỏ qua — chỉ phân tích theo khu vực **đón khách**.
+
+---
+
+### 2.2 Measures — Aggregate từ fct_trip
+
+| Measure | Cách tính | SQL | Ví dụ |
+|---------|-----------|-----|-------|
+| `trip_count` | Đếm số chuyến | `COUNT(trip_id)` | 50 chuyến |
+| `avg_surge` | Trung bình surge | `ROUND(AVG(surge_multiplier), 2)` | 1.25 |
+| `total_revenue` | Tổng doanh thu | `ROUND(SUM(price), 2)` | 1,234.56 |
+| `avg_price` | Giá trung bình | `ROUND(AVG(price), 2)` | 24.69 |
+| `avg_distance` | Quãng đường TB | `ROUND(AVG(distance), 2)` | 3.45 |
+
+**Ví dụ cụ thể:**
+```
+Giả sử có 3 chuyến cùng tổ hợp:
+  date_id = "20181216", time_id = "0930", location = "north station",
+  service = "UberX", weather = "Mostly Cloudy_Cold_None"
+
+Chuyến 1: price=20, distance=2.5, surge=1.0
+Chuyến 2: price=25, distance=3.0, surge=1.5
+Chuyến 3: price=30, distance=4.0, surge=1.0
+
+→ fct_performance = 1 dòng:
+  trip_count     = 3
+  avg_surge      = (1.0+1.5+1.0)/3 = 1.17
+  total_revenue  = 20+25+30 = 75.00
+  avg_price      = 75/3 = 25.00
+  avg_distance   = (2.5+3.0+4.0)/3 = 3.17
+```
+
+---
+
+## Tổng hợp: Data Lineage toàn bộ
+
+```mermaid
+graph TB
+    subgraph "Raw Layer"
+        R["rideshare_data<br/>(BigQuery raw table)"]
+    end
+
+    subgraph "Staging Layer"
+        S["stg_rideshare<br/>• TRIM, LOWER<br/>• TIMESTAMP_SECONDS → DATE, TIME<br/>• F → C<br/>• snake_case"]
+    end
+
+    subgraph "Dimension Layer"
+        D1["dim_date (17)<br/>date_id = YYYYMMDD"]
+        D2["dim_time (96)<br/>time_id = HHMM<br/>block 15 phút"]
+        D3["dim_location (12)<br/>location_id"]
+        D4["dim_service (12)<br/>service_id"]
+        D5["dim_weather (15)<br/>weather_key"]
+    end
+
+    subgraph "Fact Layer"
+        F1["fct_trip (732K)<br/>1 row = 1 chuyến<br/>6 FK + 5 measures"]
+        F2["fct_performance (177K)<br/>1 row = 1 tổ hợp<br/>5 FK + 5 aggregates"]
+    end
+
+    R --> S
+    S --> D1
+    S --> D3
+    S --> D4
+    S --> D5
+    S -->|"JOIN"| F1
+    D1 -->|"JOIN fulldate"| F1
+    D2 -->|"JOIN time_id"| F1
+    D3 -->|"JOIN location_name ×2"| F1
+    D4 -->|"JOIN service_name"| F1
+    D5 -->|"JOIN 3 điều kiện"| F1
+    F1 -->|"GROUP BY"| F2

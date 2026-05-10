@@ -1,65 +1,94 @@
 -- ╔══════════════════════════════════════════════════════════════════╗
 -- ║  FILE: models/marts/dim_time.sql                               ║
--- ║  LÀM GÌ: Tạo Dimension bảng giờ (chi tiết đến 15 phút)        ║
--- ║  INPUT : stg_rideshare                                         ║
+-- ║  LÀM GÌ: Tạo Dimension bảng giờ (96 block 15 phút cố định)    ║
+-- ║  INPUT : Không phụ thuộc data (self-generated)                  ║
 -- ║  OUTPUT: marts.dim_time                                        ║
 -- ╚══════════════════════════════════════════════════════════════════╝
 --
--- dim_time lưu thông tin giờ đã được phân tích sẵn:
--- time_id = "0930" → 9 giờ 30 phút
--- → biết ngay: Buổi sáng (Morning), AM, giờ cao điểm (rush hour)
+-- TẠI SAO TỐI ƯU?
+-- ────────────────
+-- Phiên bản cũ: SELECT DISTINCT trip_time → 11K+ dòng (mỗi giây khác = 1 dòng)
+--   → Khi data tăng → dim_time phình to → vi phạm nguyên tắc dimension nhỏ gọn
+--
+-- Phiên bản mới: Generate cố định 96 block (24h × 4 block/h)
+--   → Luôn đúng 96 dòng bất kể data lớn bao nhiêu
+--   → Độ lấp đầy (fill rate) tối ưu: mỗi dòng đại diện 1 khung giờ có ý nghĩa
+--   → dim_date đã xử lý ngày → dim_time chỉ cần xử lý khung giờ trong ngày
+--
+-- CÁCH HOẠT ĐỘNG:
+-- ────────────────
+-- 1. UNNEST(GENERATE_ARRAY(0, 95)) tạo 96 số: 0, 1, 2, ..., 95
+-- 2. Mỗi số → tính ra hour và minute_start:
+--    slot 0  → 00:00    slot 1  → 00:15    slot 2  → 00:30    slot 3  → 00:45
+--    slot 4  → 01:00    slot 5  → 01:15    ...
+--    slot 95 → 23:45
+-- 3. time_id = "0000", "0015", "0030", ..., "2345"
 
-WITH all_times AS (
-    -- Lấy tất cả các giờ có trong data, không trùng
-    SELECT DISTINCT trip_time AS full_time
-    FROM {{ ref('stg_rideshare') }}
-    WHERE trip_time IS NOT NULL
+WITH time_slots AS (
+    -- Tạo 96 slot (0-95), mỗi slot = 1 block 15 phút
+    SELECT slot
+    FROM UNNEST(GENERATE_ARRAY(0, 95)) AS slot
+),
+
+time_calc AS (
+    -- Tính hour và minute từ slot number
+    -- slot 0 → hour=0, min=0   |  slot 5 → hour=1, min=15
+    SELECT
+        slot,
+        DIV(slot, 4)          AS hour,        -- 0-23
+        MOD(slot, 4) * 15     AS minute_start  -- 0, 15, 30, 45
+    FROM time_slots
 )
 
 SELECT
-    -- Surrogate Key: định dạng HHMM
-    -- Ví dụ: TIME '09:30:00' → "0930"
-    FORMAT_TIME('%H%M', full_time)              AS time_id,
+    -- ── Surrogate Key ───────────────────────────────────────────
+    -- Format HHMM: "0000", "0015", "0030", ..., "2345"
+    CONCAT(
+        LPAD(CAST(hour AS STRING), 2, '0'),
+        LPAD(CAST(minute_start AS STRING), 2, '0')
+    )                                           AS time_id,
 
-    full_time,
+    -- ── Giờ trong ngày (0-23) ──────────────────────────────────
+    hour,
 
-    -- Giờ trong ngày (0-23)
-    EXTRACT(HOUR   FROM full_time)              AS hour,
-
-
-
-    -- Sáng/Chiều
+    -- ── Sáng/Chiều ─────────────────────────────────────────────
     CASE
-        WHEN EXTRACT(HOUR FROM full_time) < 12 THEN 'AM'
+        WHEN hour < 12 THEN 'AM'
         ELSE 'PM'
     END                                         AS am_pm,
+
+    -- ── Block 15 phút ──────────────────────────────────────────
+    -- Ví dụ: "09:30 - 09:44"
     CONCAT(
-        FORMAT_TIME('%H:', full_time),
-        LPAD(CAST(FLOOR(EXTRACT(MINUTE FROM full_time) / 15) * 15 AS STRING), 2, '0'),
+        LPAD(CAST(hour AS STRING), 2, '0'), ':',
+        LPAD(CAST(minute_start AS STRING), 2, '0'),
         ' - ',
-        FORMAT_TIME('%H:', full_time),
-        LPAD(CAST(FLOOR(EXTRACT(MINUTE FROM full_time) / 15) * 15 + 14 AS STRING), 2, '0')
+        LPAD(CAST(hour AS STRING), 2, '0'), ':',
+        LPAD(CAST(minute_start + 14 AS STRING), 2, '0')
     )                                           AS time_block_15,
-    -- Khung thời gian 60 phút: 00:00-00:59, 01:00-01:59, ...
+
+    -- ── Block 60 phút ──────────────────────────────────────────
+    -- Ví dụ: "09:00 - 09:59"
     CONCAT(
-        FORMAT_TIME('%H:00', full_time), ' - ',
-        FORMAT_TIME('%H:59', full_time)
+        LPAD(CAST(hour AS STRING), 2, '0'), ':00 - ',
+        LPAD(CAST(hour AS STRING), 2, '0'), ':59'
     )                                           AS time_block_60,
-    -- Khung giờ trong ngày
+
+    -- ── Khung giờ trong ngày ────────────────────────────────────
     CASE
-        WHEN EXTRACT(HOUR FROM full_time) BETWEEN  5 AND 11 THEN 'Morning'
-        WHEN EXTRACT(HOUR FROM full_time) BETWEEN 12 AND 17 THEN 'Afternoon'
-        WHEN EXTRACT(HOUR FROM full_time) BETWEEN 18 AND 21 THEN 'Evening'
+        WHEN hour BETWEEN  5 AND 11 THEN 'Morning'
+        WHEN hour BETWEEN 12 AND 17 THEN 'Afternoon'
+        WHEN hour BETWEEN 18 AND 21 THEN 'Evening'
         ELSE 'Night'
     END                                         AS time_of_day_period,
 
-    -- Giờ cao điểm?
+    -- ── Giờ cao điểm? ──────────────────────────────────────────
     -- Sáng: 7-9h, Chiều: 17-19h
     CASE
-        WHEN EXTRACT(HOUR FROM full_time) BETWEEN  7 AND  9 THEN 1
-        WHEN EXTRACT(HOUR FROM full_time) BETWEEN 17 AND 19 THEN 1
+        WHEN hour BETWEEN  7 AND  9 THEN 1
+        WHEN hour BETWEEN 17 AND 19 THEN 1
         ELSE 0
     END                                         AS is_rush_hour
-    
-FROM all_times
-ORDER BY full_time
+
+FROM time_calc
+ORDER BY hour, minute_start

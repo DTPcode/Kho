@@ -40,7 +40,7 @@ dim_date AS (
 ),
 
 dim_time AS (
-    SELECT time_id, full_time FROM `warehouse-490402`.`dbt_dev_marts`.`dim_time`
+    SELECT time_id FROM `warehouse-490402`.`dbt_dev_marts`.`dim_time`
 ),
 
 dim_location AS (
@@ -52,8 +52,8 @@ dim_service AS (
 ),
 
 dim_weather AS (
-    SELECT weather_key, short_summary, temperature_band,
-           precipitation_band, weather_severity
+    -- dim_weather trả về short_summary, temperature_band, rain_intensity_level
+    SELECT weather_key, short_summary, temperature_band, rain_intensity_level, weather_severity
     FROM `warehouse-490402`.`dbt_dev_marts`.`dim_weather`
 )
 
@@ -65,7 +65,8 @@ SELECT
     -- Lấy date_id từ dim_date bằng cách match ngày
     d.date_id,
 
-    -- Lấy time_id từ dim_time bằng cách match giờ
+    -- Lấy time_id từ dim_time bằng cách match block 15 phút
+    -- Ví dụ: trip_time = 09:37:22 → hour=09, minute=37 → block=30 (FLOOR(37/15)*15=30) → time_id="0930"
     t.time_id,
 
     -- Role-playing dimension: cùng dim_location, 2 vai trò khác nhau
@@ -94,9 +95,14 @@ FROM stg
 LEFT JOIN dim_date d
     ON d.fulldate = stg.trip_date
 
--- JOIN dim_time: match theo giờ
+-- JOIN dim_time: match theo block 15 phút
+-- Tính time_id từ trip_time: HHMM với minute làm tròn xuống 15
+-- Ví dụ: 09:37:22 → "0930"  |  14:02:55 → "1400"  |  23:59:59 → "2345"
 LEFT JOIN dim_time t
-    ON t.full_time = stg.trip_time
+    ON t.time_id = CONCAT(
+        LPAD(CAST(EXTRACT(HOUR FROM stg.trip_time) AS STRING), 2, '0'),
+        LPAD(CAST(FLOOR(EXTRACT(MINUTE FROM stg.trip_time) / 15) * 15 AS STRING), 2, '0')
+    )
 
 -- JOIN dim_location cho điểm ĐÓN (source)
 LEFT JOIN dim_location src
@@ -110,13 +116,22 @@ LEFT JOIN dim_location dst
 LEFT JOIN dim_service svc
     ON svc.service_name = stg.service_name
 
--- JOIN dim_weather: match theo short_summary + temperature_band
+-- JOIN dim_weather: match đủ 3 thành phần của weather_key
+-- (short_summary + temperature_band + rain_intensity_level)
+-- → đảm bảo 1 trip chỉ match đúng 1 weather row
 LEFT JOIN dim_weather w
-    ON w.summary_short = stg.short_summary
+    ON w.short_summary = stg.short_summary
     AND w.temperature_band = CASE
         WHEN stg.temperature_c < 0  THEN 'Freezing'
         WHEN stg.temperature_c < 15 THEN 'Cold'
-        ELSE 'Mild'
+        WHEN stg.temperature_c < 30 THEN 'Mild'
+        ELSE 'Hot'
+    END
+    AND w.rain_intensity_level = CASE
+        WHEN stg.precip_intensity = 0    THEN 'None'
+        WHEN stg.precip_intensity <= 2.5 THEN 'Light'
+        WHEN stg.precip_intensity <= 7.6 THEN 'Moderate'
+        ELSE 'Heavy'
     END
 
 -- Chỉ lấy dòng có price (đã lọc ở stg nhưng lọc thêm cho chắc)

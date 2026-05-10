@@ -1,0 +1,8 @@
+# Large data files
+data/rideshare_kaggle.csv
+*.csv
+
+# dbt artifacts
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
